@@ -13,7 +13,7 @@ const ctx = canvas.getContext('2d');
 const statusEl = document.getElementById('status');
 
 const g = {
-  state: 'menu', mode: 'ai', rivalIdx: 1, totalEnds: 8,
+  state: 'menu', mode: 'ai', rivalIdx: 0, totalEnds: 4,
   end: 1, hammer: 0, turnTeam: 1, stones: [], thrown: null,
   thrownCount: [0, 0], score: [0, 0],
   endScores: [Array(8).fill(null), Array(8).fill(null)],
@@ -24,6 +24,7 @@ const g = {
   time: 0, paused: false, help: false, muted: false,
   counting: null, preview: null, lastEnd: null, winner: -1,
   aiTimer: 0, beforeShot: null, shotNumber: 0, brushTimer: 0, demo: false,
+  coach: 0, coachDone: false, shake: 0, sweepGlow: 0, throwsMade: 0,
 };
 for (let i = 0; i < 70; i++) g.snow.push({ x: Math.random() * VIEW.w, y: Math.random() * VIEW.h,
   r: 0.8 + Math.random() * 1.8, v: 12 + Math.random() * 26, sway: Math.random() * 6.28 });
@@ -32,7 +33,7 @@ const isAiTurn = () => g.mode === 'ai' && g.turnTeam === 1 && g.state !== 'menu'
 const say = (m, s) => { g.message = m; g.subMessage = s; if (statusEl) statusEl.textContent = m + '. ' + s; };
 
 function startMatch() {
-  g.score = [0, 0]; g.end = 1; g.hammer = 0; g.lanes = [];
+  g.score = [0, 0]; g.end = 1; g.hammer = 0; g.lanes = []; g.coach = 0; g.throwsMade = 0;
   g.endScores = [Array(g.totalEnds).fill(null), Array(g.totalEnds).fill(null)];
   startEnd();
 }
@@ -49,7 +50,7 @@ function beginAim() {
   g.aimPower = call.power;
   g.aimAngle = Math.atan2(g.spin > 0 ? -0.9 : 0.9, SHEET.teeX - SHEET.hackX);
   updatePreview();
-  if (isAiTurn()) { g.aiTimer = 1.15; say(`${RIVALS[g.rivalIdx].name} studies the house…`,
+  if (isAiTurn()) { g.aiTimer = 0.85; say(`${RIVALS[g.rivalIdx].name} studies the house…`,
     `${TEAMS[1].skip} weighs guard, draw and takeout against the count.`); }
 }
 function updatePreview() {
@@ -74,7 +75,8 @@ function throwStone(angle, power, spin) {
   deliverStone(stone, angle, power, spin);
   g.stones.push(stone); g.thrown = stone;
   g.thrownCount[g.turnTeam]++; g.shotNumber++;
-  g.state = 'sliding'; g.charging = false; g.preview = null;
+  g.state = 'sliding'; g.charging = false; g.preview = null; g.throwsMade++;
+  if (!g.coachDone && g.turnTeam === 0) g.coach = 3;
   g.lanes.push({ pts: [[SHEET.hackX, 0]], wear: 0.1 });
   say(`${TEAMS[g.turnTeam].name} delivers — ${weightName(power).toLowerCase()}`,
       'Hold SPACE or mouse to sweep: straighter line, more carry.');
@@ -104,6 +106,7 @@ function finishShot() {
     }
   }
   g.counting = countingStones(g.stones);
+  if (g.throwsMade >= 1 && thrown.team === 0) { g.coachDone = true; g.coach = 4; }
   if (g.thrownCount[0] >= 8 && g.thrownCount[1] >= 8) return finishEnd();
   g.turnTeam = 1 - g.turnTeam;
   beginAim();
@@ -115,6 +118,7 @@ function finishEnd() {
   g.endScores[1][g.end - 1] = result.team === 1 ? result.points : 0;
   if (result.team >= 0) g.score[result.team] += result.points;
   g.hammer = result.nextHammer;
+  if (result.team === 0 || g.mode === '2p') for (let i = 0; i < 70; i++) burst(240 + Math.random() * 800, 170 + Math.random() * 60, ['rgba(255,179,92,.95)','rgba(127,212,242,.95)','rgba(255,255,255,.95)'][i % 3], 1);
   playChime(result.team === 0 || g.mode === '2p');
   if (g.end >= g.totalEnds && g.score[0] !== g.score[1]) {
     g.winner = g.score[0] > g.score[1] ? 0 : 1; g.state = 'matchEnd';
@@ -143,11 +147,15 @@ function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
   if (!g.paused) update(dt);
   ctx.clearRect(0, 0, VIEW.w, VIEW.h);
+  ctx.save();
+  if (g.shake > 0.2) ctx.translate((Math.random() - 0.5) * g.shake, (Math.random() - 0.5) * g.shake);
   drawGame(ctx, g);
+  ctx.restore();
   requestAnimationFrame(frame);
 }
 function update(dt) {
-  g.time += dt;
+  g.time += dt; g.shake = Math.max(0, g.shake - dt * 26);
+  g.sweepGlow += ((g.sweeping && g.state === 'sliding' ? 1 : 0) - g.sweepGlow) * Math.min(1, dt * 9);
   for (const f of g.snow) { f.y += f.v * dt; f.x += Math.sin(g.time + f.sway) * 9 * dt;
     if (f.y > VIEW.h) { f.y = -4; f.x = Math.random() * VIEW.w; } }
   for (const p of g.particles) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 190 * dt; p.life -= dt * 1.1; }
@@ -158,7 +166,10 @@ function update(dt) {
   if (g.state === 'aim' && isAiTurn() && !g.demo) {
     g.aiTimer -= dt;
     if (g.aiTimer <= 0) {
-      const shot = chooseAiShot(g.stones, 1, RIVALS[g.rivalIdx], {
+      const baseRival = RIVALS[g.rivalIdx];
+      const ease = g.end <= 1 ? 1.45 : g.end === 2 ? 1.2 : 1;
+      const rival = { ...baseRival, angleErr: baseRival.angleErr * ease, powerErr: baseRival.powerErr * ease };
+      const shot = chooseAiShot(g.stones, 1, rival, {
         hammerMine: g.hammer === 1, leftMine: 8 - g.thrownCount[1], leftTheirs: 8 - g.thrownCount[0] });
       g.spin = shot.spin;
       say(`${RIVALS[g.rivalIdx].name} ${shot.call}`, 'Sweepers ready — watch the line bend.');
@@ -166,7 +177,7 @@ function update(dt) {
       g.sweeping = shot.power < 6.75 && Math.random() < 0.6; // rival sweepers work draws
     }
   }
-  if (g.charging && g.state === 'aim') {
+  if (g.charging && g.state === 'aim') { if (!g.coachDone) g.coach = Math.max(g.coach, 2);
     g.aimPower += g.chargeDir * dt * 3.4;
     if (g.aimPower > 9.8) { g.aimPower = 9.8; g.chargeDir = -1; }
     if (g.aimPower < 5.4) { g.aimPower = 5.4; g.chargeDir = 1; }
@@ -178,7 +189,7 @@ function update(dt) {
       playClack(e.impact);
       const [sx, sy] = [VIEW.ox + e.b.x * VIEW.scale, VIEW.oy + e.b.y * VIEW.scale];
       burst(sx, sy, 'rgba(255,225,170,0.9)', Math.min(22, 6 + e.impact * 4));
-      if (e.impact > 2.2) say('Granite on granite!', 'Takeout pace — stones scatter across the house.');
+      if (e.impact > 2.2) { g.shake = Math.min(7, e.impact * 1.7); say('Granite on granite!', 'Takeout pace — stones scatter across the house.'); }
     }
     const s = g.thrown;
     if (s && !s.out) {
@@ -192,6 +203,8 @@ function update(dt) {
                             rot: Math.atan2(s.vy, s.vx) });
         g.brushTimer -= dt;
         if (g.brushTimer <= 0) { playBrush(); g.brushTimer = 0.24; }
+        const [spx, spy] = [VIEW.ox + (s.x + s.vx * 0.09) * VIEW.scale, VIEW.oy + (s.y + s.vy * 0.09) * VIEW.scale];
+        burst(spx, spy, 'rgba(210,240,255,.9)', 2);
       }
     }
     g.counting = countingStones(g.stones);
@@ -215,9 +228,16 @@ function pressButton(id) {
   else if (id === 'nextEnd') { g.end++; startEnd(); }
   else if (id === 'help') g.help = !g.help;
   else if (id === 'mute') g.muted = toggleMute();
+  else if (id === 'aimL') { g.aimAngle -= 0.004; updatePreview(); }
+  else if (id === 'aimR') { g.aimAngle += 0.004; updatePreview(); }
+  else if (id === 'spinL') { g.spin = Math.max(-1, g.spin - 0.2); updatePreview(); }
+  else if (id === 'spinR') { g.spin = Math.min(1, g.spin + 0.2); updatePreview(); }
+  else if (id === 'powD') { g.aimPower = Math.max(5.4, g.aimPower - 0.08); updatePreview(); }
+  else if (id === 'powU') { g.aimPower = Math.min(9.8, g.aimPower + 0.08); updatePreview(); }
 }
 canvas.addEventListener('pointermove', (ev) => {
   if (g.state !== 'aim' || isAiTurn() || g.charging) return;
+  if (ev.pointerType === 'touch' && ev.buttons === 0) return;
   const [mx, my] = canvasPos(ev);
   const wx = (mx - VIEW.ox) / VIEW.scale, wy = (my - VIEW.oy) / VIEW.scale;
   if (wx > SHEET.hackX + 1) {
@@ -229,7 +249,10 @@ canvas.addEventListener('pointerdown', (ev) => {
   ensureAudio();
   const [mx, my] = canvasPos(ev);
   const btn = g.buttons.find((b) => mx >= b.x && mx <= b.x + b.w && my >= b.y && my <= b.y + b.h);
+  if (btn && btn.id === 'charge' && g.state === 'aim' && !isAiTurn()) { g.charging = true; g.chargeDir = 1; return; }
+  if (btn && btn.id === 'sweepBtn' && g.state === 'sliding' && !isAiTurn()) { g.sweeping = true; return; }
   if (btn) return pressButton(btn.id);
+  if (ev.pointerType === 'touch') return; // touch drags aim; CHARGE button throws
   if (g.state === 'aim' && !isAiTurn()) { g.charging = true; g.chargeDir = 1; }
   else if (g.state === 'sliding' && !isAiTurn()) g.sweeping = true;
 });

@@ -27,6 +27,8 @@ export function drawGame(c, g) {
   drawControlDeck(c, g);
   if (g.state === 'menu') drawMenu(c, g);
   if (g.state === 'endScore' || g.state === 'matchEnd') drawEndBanner(c, g);
+  drawTouchControls(c, g);
+  if (!g.coachDone && !g.demo && g.state !== 'menu' && !(g.mode === 'ai' && g.turnTeam === 1)) drawCoach(c, g);
   if (g.help) drawHelp(c, g);
   if (g.paused) { c.fillStyle = 'rgba(4,10,20,.55)'; c.fillRect(0, 0, VIEW.w, VIEW.h);
     text(c, 'PAUSED — P to resume', 640, 360, '700 34px system-ui', '#fff', 'center'); }
@@ -169,6 +171,11 @@ function drawSweepers(c, g) {
     c.fillStyle = '#f4c99b'; c.beginPath(); c.arc(bodyX + ux * 6, bodyY - 9 + uy * 6, 6.4, 0, 6.29); c.fill();
     c.fillStyle = team.dark; c.beginPath(); c.arc(bodyX + ux * 6, bodyY - 11 + uy * 6, 6.4, 3.3, 6.1); c.fill();
   }
+  const spd = Math.hypot(s.vx, s.vy);
+  if (g.sweepGlow > 0.05) { const gr = c.createRadialGradient(x, y, 6, x, y, 92);
+    gr.addColorStop(0, `rgba(190,235,255,${0.4 * g.sweepGlow})`); gr.addColorStop(1, 'rgba(190,235,255,0)');
+    c.fillStyle = gr; c.beginPath(); c.arc(x, y, 92, 0, 6.29); c.fill(); }
+  text(c, `${spd.toFixed(1)} m/s${g.sweeping ? ' · CARRYING +' : ''}`, x, y + 44, '800 13px system-ui', 'rgba(23,58,86,.85)', 'center');
   if (g.sweeping) { text(c, 'SWEEP!', x + 1.5, y - 46.5, '900 19px system-ui', 'rgba(255,255,255,.92)', 'center');
     text(c, 'SWEEP!', x, y - 48, '900 19px system-ui', team.dark, 'center'); }
 }
@@ -187,6 +194,15 @@ function drawAimPreview(c, g) {
     const [rx, ry] = worldToScreen(...g.preview.rest);
     c.strokeStyle = team.main; c.lineWidth = 2.4; c.setLineDash([5, 4]);
     c.beginPath(); c.arc(rx, ry, SHEET.stoneR * S, 0, 6.29); c.stroke(); c.setLineDash([]);
+    const dRest = Math.hypot(g.preview.rest[0] - SHEET.teeX, g.preview.rest[1]);
+    const verdict = g.preview.rest[0] < SHEET.hogX ? '⚠ SHORT — hogged!'
+      : g.preview.rest[0] > SHEET.backX ? '⚠ THROUGH — too much weight'
+      : dRest <= SHEET.houseR ? `✓ IN THE HOUSE · ${dRest.toFixed(1)}m from button`
+      : g.preview.hits ? '💥 CONTACT!' : 'Guard zone — sits in front';
+    const pulse = 0.75 + Math.sin(g.time * 5) * 0.25;
+    const vx = Math.max(126, Math.min(1154, rx));
+    c.fillStyle = `rgba(8,20,36,${0.72 + pulse * 0.2})`; rr(c, vx - 118, ry - 58, 236, 30, 8); c.fill();
+    text(c, verdict, vx, ry - 43, '800 13.5px system-ui', '#ffe1b0', 'center');
   }
   // Aim line and handle-turn arrow.
   c.strokeStyle = 'rgba(255,255,255,.75)'; c.lineWidth = 2;
@@ -302,7 +318,9 @@ function drawControlDeck(c, g) {
 
 function drawMenu(c, g) {
   c.fillStyle = 'rgba(5,13,24,.72)'; c.fillRect(0, 150, VIEW.w, 382);
-  text(c, 'EMBERLINE', 640, 196, '900 58px system-ui', '#ffd9a8', 'center');
+  const tg = c.createLinearGradient(420, 0, 860, 0);
+  tg.addColorStop(0, '#ffb35c'); tg.addColorStop(0.55, '#ffe9c4'); tg.addColorStop(1, '#7fd4f2');
+  text(c, 'EMBERLINE', 640, 192, '900 62px system-ui', tg, 'center');
   text(c, 'A lantern-lit night bonspiel. Eight stones a side, hammer tactics,', 640, 238, '600 19px system-ui', '#eaf4fd', 'center');
   text(c, 'sweeping that visibly bends the line — closest to the button scores.', 640, 264, '600 19px system-ui', '#eaf4fd', 'center');
   button(c, g, 'mode:ai', 370, 292, 250, 54, 'PLAY THE SKIP', g.mode === 'ai', RIVALS[g.rivalIdx].name);
@@ -310,8 +328,10 @@ function drawMenu(c, g) {
   RIVALS.forEach((r, i) =>
     button(c, g, 'rival:' + i, 370 + i * 186, 360, 176, 50, r.name.toUpperCase(), g.rivalIdx === i && g.mode === 'ai', r.blurb));
   [4, 8].forEach((n, i) =>
-    button(c, g, 'ends:' + n, 520 + i * 130, 424, 120, 46, n + ' ENDS', g.totalEnds === n));
-  button(c, g, 'start', 520, 482, 240, 40, '▶  SLIDE OUT', true);
+    button(c, g, 'ends:' + n, 520 + i * 130, 416, 120, 42, n + ' ENDS', g.totalEnds === n));
+  text(c, '① AIM with mouse / drag    ·    ② HOLD to charge weight    ·    ③ RELEASE, then HOLD to sweep',
+       640, 472, '700 13px system-ui', 'rgba(255,225,176,.95)', 'center');
+  button(c, g, 'start', 500, 486, 280, 42, '▶  SLIDE OUT', true);
 }
 
 function drawEndBanner(c, g) {
@@ -350,4 +370,36 @@ function drawHelp(c, g) {
     'P pause · M mute · R restart · H help',
   ];
   lines.forEach((l, i) => text(c, l, 640, 228 + i * 30, '600 16.5px system-ui', '#eaf4fd', 'center'));
+}
+
+/** First-stone coaching: one clear instruction at a time, gone after stone one. */
+function drawCoach(c, g) {
+  const steps = [
+    '👉  STEP 1 · AIM — move the mouse (or drag) to set your line. The dotted path shows where it rests.',
+    '👉  STEP 2 · HOLD mouse / SPACE to charge weight — release inside the green DRAW zone.',
+    '👉  STEP 3 · RELEASE to throw! Watch the curl bend it toward the button.',
+    '🧹  NOW HOLD to SWEEP — straighter line, more carry. Sweep hard as it slows!',
+  ];
+  const idx = g.state === 'sliding' ? 3 : Math.min(g.coach, 2);
+  const label = steps[idx];
+  const w = 860, x = 640 - w / 2, y = 140;
+  const pulse = 0.5 + Math.sin(g.time * 4) * 0.5;
+  c.fillStyle = 'rgba(8,20,36,.92)'; rr(c, x, y, w, 40, 12); c.fill();
+  c.strokeStyle = `rgba(255,179,92,${0.55 + pulse * 0.45})`; c.lineWidth = 2.2; rr(c, x, y, w, 40, 12); c.stroke();
+  text(c, label, 640, y + 20, '800 15.5px system-ui', '#ffe9c4', 'center');
+}
+
+/** Big tap targets so the game is fully playable by touch. */
+function drawTouchControls(c, g) {
+  if (g.demo || g.state === 'menu') return;
+  const aiTurn = g.mode === 'ai' && g.turnTeam === 1;
+  if (g.state === 'aim' && !aiTurn) {
+    button(c, g, 'aimL', 36, 448, 62, 62, '◀', false, 'LINE');
+    button(c, g, 'aimR', 106, 448, 62, 62, '▶', false, 'LINE');
+    button(c, g, 'spinL', 176, 448, 62, 62, '↺', false, 'HANDLE');
+    button(c, g, 'spinR', 246, 448, 62, 62, '↻', false, 'HANDLE');
+    button(c, g, 'charge', 1052, 440, 182, 78, g.charging ? 'RELEASE!' : 'HOLD: CHARGE', g.charging, 'release to throw');
+  }
+  if (g.state === 'sliding' && !aiTurn)
+    button(c, g, 'sweepBtn', 1022, 432, 212, 88, g.sweeping ? '🧹 SWEEPING!' : 'HOLD: SWEEP', g.sweeping, 'straighter · farther');
 }

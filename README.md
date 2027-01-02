@@ -17,6 +17,9 @@ http://localhost:8080.
 
 You are **EMBER** (orange) against the GLACIER skip, or play two-player
 hot-seat. Choose a rival (Rookie Pip / Skip Sanna / The Iceman) and 4 or 8 ends.
+First stone is coached step by step (aim → charge → release → sweep);
+the aim preview calls the result — in the house, short, through, or contact.
+Fully playable by touch: drag to aim, big LINE/HANDLE/CHARGE/SWEEP buttons.
 
 - **Aim** with the mouse; **A/D** fine-tunes the line, **Q/E** sets the handle
   turn (in-turn / out-turn). The dotted preview shows the curling line and
